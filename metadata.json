@@ -1,0 +1,5 @@
+{
+  "name": "Calibrex OSINT Studio",
+  "description": "A professional Open Source Intelligence (OSINT) dashboard for monitoring threats, generating reports, and managing intelligence research.",
+  "requestFramePermissions": []
+}
