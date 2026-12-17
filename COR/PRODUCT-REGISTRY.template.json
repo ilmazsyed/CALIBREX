@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "records": [
+    {
+      "slug": "calibrex-osint-studio",
+      "display_name": "Calibrex OSINT Studio",
+      "repository": "ilmazsyed/CALIBREX-OSINT_SUITE",
+      "production_url": null,
+      "hosting_provider": null,
+      "environment": "unknown",
+      "criticality": "high",
+      "verification_status": "unverified"
+    },
+    {
+      "slug": "calibrex-nrcs",
+      "display_name": "Calibrex NRCS",
+      "repository": "ilmazsyed/rashtrix-nrcs",
+      "production_url": null,
+      "hosting_provider": null,
+      "environment": "unknown",
+      "criticality": "high",
+      "verification_status": "unverified"
+    },
+    {
+      "slug": "calibrex-nrcs-commandcentre",
+      "display_name": "Calibrex NRCS Command Centre",
+      "repository": "ilmazsyed/rashtrix-nrcs-commandcentre",
+      "production_url": null,
+      "hosting_provider": null,
+      "environment": "unknown",
+      "criticality": "high",
+      "verification_status": "unverified"
+    },
+    {
+      "slug": "calibrex-hrms",
+      "display_name": "Calibrex HRMS",
+      "repository": "ilmazsyed/Calibrex-HRMS",
+      "production_url": null,
+      "hosting_provider": null,
+      "environment": "unknown",
+      "criticality": "high",
+      "verification_status": "unverified"
+    },
+    {
+      "slug": "calibrex-academy",
+      "display_name": "Calibrex Academy",
+      "repository": "ilmazsyed/calibrex-academy",
+      "production_url": null,
+      "hosting_provider": null,
+      "environment": "unknown",
+      "criticality": "medium",
+      "verification_status": "unverified"
+    },
+    {
+      "slug": "calibrex-onair",
+      "display_name": "Calibrex OnAir",
+      "repository": "ilmazsyed/calibrex-onair",
+      "production_url": null,
+      "hosting_provider": null,
+      "environment": "unknown",
+      "criticality": "medium",
+      "verification_status": "unverified"
+    }
+  ],
+  "note": "Candidate registry seeded from visible GitHub repository names only. No production URLs, hosting, customer counts, or live health states have been asserted. Verify each mapping before enabling monitoring."
+}
