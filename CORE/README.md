@@ -6,7 +6,7 @@ An independent owner-only control plane for the Calibrex ecosystem. CORE has its
 
 ## Implemented in this branch
 
-- Native owner authentication: PBKDF2 password verification, TOTP authenticator MFA, signed HttpOnly/Secure/SameSite session cookies, login throttling and TOTP replay protection.
+- Native owner authentication: PBKDF2 password verification, signed HttpOnly/Secure/SameSite session cookies, login throttling, and TOTP MFA enforcement when `CORE_TOTP_SECRET` is provisioned. MFA is not active until that encrypted Worker secret is configured.
 - Responsive owner dashboard.
 - Application registry with owner-created app records.
 - Scheduled public HTTPS endpoint probes every five minutes, with status, HTTP code and latency history.
@@ -16,6 +16,10 @@ An independent owner-only control plane for the Calibrex ecosystem. CORE has its
 - Owner audit events for privileged reads and writes.
 - Read APIs for all registries.
 - GitHub Actions TypeScript validation.
+
+## Canonical product fleet
+
+Migration `0006_seed_canonical_product_fleet.sql` registers the six public product entry points: Intelligence, NRCS, OnAir, Academy, CalibrexHR and Career. Existing Render service records are retained for infrastructure visibility and history; they are not substitutes for the six customer-facing product URLs. Product health probes are public HTTPS availability checks only.
 
 ## Important integration status
 
