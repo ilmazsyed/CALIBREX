@@ -1,73 +1,91 @@
 import { dashboard } from "./ui";
 
 interface Env {
-  DB?: D1Database;
-  OWNER_EMAILS?: string;
-  ENVIRONMENT?: string;
-  CF_ACCESS_AUD?: string;
-  CF_ACCESS_TEAM_DOMAIN?: string;
-  APP_REGISTRY_JSON?: string;
+  DB?: D1Database; OWNER_EMAILS?: string; ENVIRONMENT?: string;
+  CF_ACCESS_AUD?: string; CF_ACCESS_TEAM_DOMAIN?: string; APP_REGISTRY_JSON?: string;
 }
-interface AppRecord {
-  slug: string; name: string; url: string; provider?: string;
-  repository?: string; criticality?: "low" | "medium" | "high" | "critical";
+interface AppRecord { slug:string; name:string; url:string; provider?:string; repository?:string; criticality?:string; }
+const providers=["Cloudflare","GitHub","Render","AI providers","Billing","Product tenant APIs"];
+const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
+const headers={"x-content-type-options":"nosniff","referrer-policy":"no-referrer","content-security-policy":"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"};
+const iso=()=>new Date().toISOString();
+async function verifiedOwner(req:Request,env:Env):Promise<string|null>{
+ const jwt=req.headers.get("Cf-Access-Jwt-Assertion"); if(!jwt||!env.CF_ACCESS_AUD||!env.CF_ACCESS_TEAM_DOMAIN)return null;
+ try{const {jwtVerify,createRemoteJWKSet}=await import("jose");const issuer=`https://${env.CF_ACCESS_TEAM_DOMAIN}`;const jwks=createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`));const {payload}=await jwtVerify(jwt,jwks,{issuer,audience:env.CF_ACCESS_AUD});const email=typeof payload.email==="string"?payload.email.toLowerCase():"";return email&&(env.OWNER_EMAILS||"").split(",").map(x=>x.trim().toLowerCase()).includes(email)?email:null;}catch{return null;}
 }
-const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
-  status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" }
-});
-const corsHeaders = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" };
-
-async function verifiedOwner(request: Request, env: Env): Promise<string | null> {
-  const jwt = request.headers.get("Cf-Access-Jwt-Assertion");
-  if (!jwt || !env.CF_ACCESS_AUD || !env.CF_ACCESS_TEAM_DOMAIN) return null;
-  try {
-    const { jwtVerify, createRemoteJWKSet } = await import("jose");
-    const issuer = `https://${env.CF_ACCESS_TEAM_DOMAIN}`;
-    const jwks = createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`));
-    const { payload } = await jwtVerify(jwt, jwks, { issuer, audience: env.CF_ACCESS_AUD });
-    const email = typeof payload.email === "string" ? payload.email.toLowerCase() : "";
-    const owners = (env.OWNER_EMAILS || "").split(",").map(v => v.trim().toLowerCase()).filter(Boolean);
-    return email && owners.includes(email) ? email : null;
-  } catch { return null; }
-}
-function registry(env: Env): AppRecord[] {
-  try {
-    const parsed = JSON.parse(env.APP_REGISTRY_JSON || "[]");
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((a: any) => a && typeof a.slug === "string" && typeof a.name === "string" && typeof a.url === "string" && /^https:\/\//i.test(a.url));
-  } catch { return []; }
-}
-async function audit(env: Env, actor: string, action: string, type: string, id: string | null, outcome = "success") {
-  if (!env.DB) return;
-  await env.DB.prepare("INSERT INTO audit_events (id, actor_email, action, resource_type, resource_id, outcome, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind(crypto.randomUUID(), actor, action, type, id, outcome, new Date().toISOString()).run();
-}
+function configuredApps(env:Env):AppRecord[]{try{const a=JSON.parse(env.APP_REGISTRY_JSON||"[]");return Array.isArray(a)?a.filter(x=>x&&/^[a-z0-9-]{2,60}$/.test(x.slug)&&typeof x.name==="string"&&safeUrl(x.url)):[];}catch{return[];}}
+function safeUrl(raw:string):boolean{try{const u=new URL(raw);return u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&!u.hostname.includes(":")&&!/^(localhost|.*\.localhost|.*\.local|127\.|10\.|192\.168\.|169\.254\.|0\.)/i.test(u.hostname)&&!/^172\.(1[6-9]|2[0-9]|3[01])\./.test(u.hostname);}catch{return false;}}
+async function getApps(env:Env):Promise<AppRecord[]>{if(env.DB){const r=await env.DB.prepare("SELECT slug,name,url,provider,repository,criticality FROM app_registry WHERE enabled=1 ORDER BY name").all<AppRecord>();if(r.results.length)return r.results;}return configuredApps(env);}
+async function audit(env:Env,actor:string,action:string,type:string,id:string|null,outcome="success"){if(env.DB)await env.DB.prepare("INSERT INTO audit_events(id,actor_email,action,resource_type,resource_id,outcome,created_at) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),actor,action,type,id,outcome,iso()).run();}
+async function body(req:Request){try{return await req.json() as Record<string,unknown>}catch{return null}}
+function validText(v:unknown,max=160):v is string{return typeof v==="string"&&v.trim().length>0&&v.length<=max;}
+async function probeApps(env:Env){if(!env.DB)return;const apps=await getApps(env);for(const app of apps){const start=Date.now();let status="down",httpStatus:number|null=null;try{const response=await fetch(app.url,{method:"GET",redirect:"manual",signal:AbortSignal.timeout(8000),headers:{"user-agent":"Calibrex-Core-Monitor/1.0"}});httpStatus=response.status;status=response.status>=200&&response.status<400?"up":"degraded";}catch{status="down";}await env.DB.prepare("INSERT INTO health_observations(id,app_slug,status,http_status,latency_ms,observed_at,source) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),app.slug,status,httpStatus,Date.now()-start,iso(),"CORE scheduled HTTPS probe").run();}}
+async function list(env:Env,sql:string){if(!env.DB)return[];const r=await env.DB.prepare(sql).all();return r.results;}
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    if (request.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
-    if (url.pathname === "/" || url.pathname === "/index.html") return new Response(dashboard, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...corsHeaders } });
-    if (url.pathname === "/healthz") return json({ service: "CALIBREX CORE", status: "ok", environment: env.ENVIRONMENT || "unset", timestamp: new Date().toISOString() });
-    const owner = await verifiedOwner(request, env);
-    if (!owner) return json({ error: "Access denied. Valid Cloudflare Access owner identity required." }, 401);
-    if (request.method !== "GET") return json({ error: "Read-only foundation. Mutating operations are disabled." }, 405);
-    if (url.pathname === "/api/overview") {
-      const apps = registry(env);
-      await audit(env, owner, "view_overview", "fleet", null);
-      const recent = env.DB ? await env.DB.prepare("SELECT app_slug, status, http_status, latency_ms, observed_at FROM health_observations ORDER BY observed_at DESC LIMIT 20").all() : { results: [] };
-      const events = env.DB ? await env.DB.prepare("SELECT id, action, resource_type, resource_id, outcome, created_at FROM audit_events ORDER BY created_at DESC LIMIT 12").all() : { results: [] };
-      return json({
-        product: "CALIBREX CORE", environment: env.ENVIRONMENT || "unset",
-        mode: "READ ONLY", owner,
-        apps: apps.map(a => ({ ...a, status: "NOT MONITORED", status_source: "No synthetic probe connector configured" })),
-        counts: { registered_apps: apps.length, monitored_apps: 0, active_integrations: 0, open_incidents: 0 },
-        integrations: ["Cloudflare","GitHub","Render","AI providers","Billing","Product tenant APIs"].map(name => ({ name, status: "NOT CONNECTED" })),
-        recent_health: recent.results, recent_audit: events.results,
-        generated_at: new Date().toISOString()
-      });
+ async fetch(req:Request,env:Env):Promise<Response>{
+  const u=new URL(req.url);
+  if(u.pathname==="/healthz")return json({service:"CALIBREX CORE",status:"ok",environment:env.ENVIRONMENT||"unset",timestamp:iso()});
+  const owner=await verifiedOwner(req,env);if(!owner)return json({error:"Owner access required."},401);
+  if(u.pathname==="/"||u.pathname==="/index.html")return new Response(dashboard,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store",...headers}});
+  if(!env.DB)return json({error:"CORE database is not configured. Bind a dedicated D1 database and apply migrations."},503);
+  if(req.method==="POST"||req.method==="PUT"||req.method==="DELETE"){
+   const origin=req.headers.get("Origin");if(origin&&origin!==u.origin)return json({error:"Cross-origin request blocked."},403);
+   if(req.method!=="POST")return json({error:"Only explicit create operations are enabled in this release."},405);
+   const b=await body(req);if(!b)return json({error:"Invalid JSON body."},400);
+   try{
+    if(u.pathname==="/api/apps"){
+     if(!validText(b.slug,60)||!/^[a-z0-9-]+$/.test(b.slug)||!validText(b.name)||!validText(b.url,500)||!safeUrl(b.url))return json({error:"Provide a slug, name and public HTTPS URL."},400);
+     await env.DB.prepare("INSERT INTO app_registry(slug,name,url,provider,repository,criticality,enabled,created_at) VALUES(?,?,?,?,?,?,1,?)").bind(b.slug,b.name,b.url,validText(b.provider)?b.provider:null,validText(b.repository,500)?b.repository:null,["low","medium","high","critical"].includes(String(b.criticality))?b.criticality:"medium",iso()).run();
+     await audit(env,owner,"register_app","app",String(b.slug));return json({ok:true,slug:b.slug},201);
     }
-    if (url.pathname === "/api/apps") return json({ apps: registry(env), mode: "READ ONLY" });
-    if (url.pathname === "/api/integrations") return json({ integrations: ["Cloudflare","GitHub","Render","AI providers","Billing","Product tenant APIs"].map(name => ({ name, status: "NOT CONNECTED", last_sync: null })) });
-    return json({ error: "Not found" }, 404);
+    if(u.pathname==="/api/organisations"){
+     if(!validText(b.name))return json({error:"Organisation name required."},400);const id=crypto.randomUUID();
+     await env.DB.prepare("INSERT INTO organisations(id,name,external_ref,status,created_at) VALUES(?,?,?,'active',?)").bind(id,b.name,validText(b.external_ref)?b.external_ref:null,iso()).run();await audit(env,owner,"create_organisation","organisation",id);return json({ok:true,id},201);
+    }
+    if(u.pathname==="/api/customers"){
+     if(!validText(b.name)||!validText(b.organisation_id,80))return json({error:"Customer name and organisation_id required."},400);const id=crypto.randomUUID();
+     await env.DB.prepare("INSERT INTO customers(id,organisation_id,name,email,status,created_at) VALUES(?,?,?,?,'active',?)").bind(id,b.organisation_id,b.name,validText(b.email,254)?b.email:null,iso()).run();await audit(env,owner,"create_customer","customer",id);return json({ok:true,id},201);
+    }
+    if(u.pathname==="/api/members"){
+     if(!validText(b.organisation_id,80)||!validText(b.app_slug,60)||!validText(b.email,254))return json({error:"Organisation, app and member email required."},400);const id=crypto.randomUUID();
+     await env.DB.prepare("INSERT INTO memberships(id,organisation_id,app_slug,customer_id,email,role,status,created_at) VALUES(?,?,?,?,?,?,'active',?)").bind(id,b.organisation_id,b.app_slug,validText(b.customer_id,80)?b.customer_id:null,b.email,validText(b.role,40)?b.role:"member",iso()).run();await audit(env,owner,"add_member","membership",id);return json({ok:true,id},201);
+    }
+    if(u.pathname==="/api/costs"){
+     if(!validText(b.provider)||!validText(b.category)||typeof b.amount!=="number"||!Number.isFinite(b.amount)||b.amount<0||!validText(b.period_start,40)||!validText(b.period_end,40))return json({error:"Provider, category, non-negative amount and period required."},400);const id=crypto.randomUUID();
+     await env.DB.prepare("INSERT INTO cost_entries(id,provider,category,app_slug,organisation_id,amount,currency,period_start,period_end,source,is_estimate,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(id,b.provider,b.category,validText(b.app_slug,60)?b.app_slug:null,validText(b.organisation_id,80)?b.organisation_id:null,b.amount,validText(b.currency,3)?b.currency:"INR",b.period_start,b.period_end,validText(b.source)?b.source:"manual owner entry",b.is_estimate===false?0:1,iso()).run();await audit(env,owner,"record_cost","cost_entry",id);return json({ok:true,id},201);
+    }
+    if(u.pathname==="/api/incidents"){
+     if(!validText(b.title)||!["low","medium","high","critical"].includes(String(b.severity)))return json({error:"Incident title and severity required."},400);const id=crypto.randomUUID();
+     await env.DB.prepare("INSERT INTO incidents(id,title,severity,status,app_slug,summary,created_at) VALUES(?,?,?,'open',?,?,?)").bind(id,b.title,b.severity,validText(b.app_slug,60)?b.app_slug:null,validText(b.summary,2000)?b.summary:null,iso()).run();await audit(env,owner,"create_incident","incident",id);return json({ok:true,id},201);
+    }
+   }catch(e){return json({error:"Operation failed. Check duplicate identifiers, related records and database migration state."},400);}
+   return json({error:"Route not found."},404);
   }
+  if(req.method!=="GET")return json({error:"Method not allowed."},405);
+  if(u.pathname==="/api/overview"){
+   await audit(env,owner,"view_overview","fleet",null);
+   const [apps,health,organisations,customers,members,costs,incidents,events]=await Promise.all([
+    getApps(env),list(env,"SELECT app_slug,status,http_status,latency_ms,observed_at FROM health_observations ORDER BY observed_at DESC LIMIT 50"),
+    list(env,"SELECT id,name,status,created_at FROM organisations ORDER BY created_at DESC"),
+    list(env,"SELECT id,organisation_id,name,email,status,created_at FROM customers ORDER BY created_at DESC LIMIT 200"),
+    list(env,"SELECT id,organisation_id,app_slug,customer_id,email,role,status,created_at FROM memberships ORDER BY created_at DESC LIMIT 300"),
+    list(env,"SELECT id,provider,category,app_slug,organisation_id,amount,currency,period_start,period_end,source,is_estimate FROM cost_entries ORDER BY period_start DESC LIMIT 200"),
+    list(env,"SELECT id,title,severity,status,app_slug,summary,created_at,resolved_at FROM incidents ORDER BY created_at DESC LIMIT 100"),
+    list(env,"SELECT id,action,resource_type,resource_id,outcome,created_at FROM audit_events ORDER BY created_at DESC LIMIT 15")
+   ]);
+   const latest=new Map<string,any>();for(const h of health as any[])if(!latest.has(h.app_slug))latest.set(h.app_slug,h);
+   const mapped=apps.map(a=>({...a,health:latest.get(a.slug)||null}));
+   return json({product:"CALIBREX CORE",environment:env.ENVIRONMENT||"unset",mode:"OWNER CONTROL · AUDITED",owner,apps:mapped,organisations,customers,members,costs,incidents,recent_audit:events,integrations:providers.map(name=>({name,status:"NOT CONNECTED",last_sync:null})),counts:{registered_apps:apps.length,monitored_apps:latest.size,organisations:organisations.length,customers:customers.length,members:members.length,open_incidents:(incidents as any[]).filter(x=>x.status==="open").length},generated_at:iso()});
+  }
+  if(u.pathname==="/api/apps")return json({apps:await getApps(env)});
+  if(u.pathname==="/api/health")return json({observations:await list(env,"SELECT app_slug,status,http_status,latency_ms,observed_at,source FROM health_observations ORDER BY observed_at DESC LIMIT 500")});
+  if(u.pathname==="/api/organisations")return json({organisations:await list(env,"SELECT * FROM organisations ORDER BY created_at DESC")});
+  if(u.pathname==="/api/customers")return json({customers:await list(env,"SELECT * FROM customers ORDER BY created_at DESC")});
+  if(u.pathname==="/api/members")return json({members:await list(env,"SELECT * FROM memberships ORDER BY created_at DESC")});
+  if(u.pathname==="/api/costs")return json({costs:await list(env,"SELECT * FROM cost_entries ORDER BY period_start DESC")});
+  if(u.pathname==="/api/incidents")return json({incidents:await list(env,"SELECT * FROM incidents ORDER BY created_at DESC")});
+  if(u.pathname==="/api/integrations")return json({integrations:providers.map(name=>({name,status:"NOT CONNECTED",last_sync:null}))});
+  return json({error:"Not found."},404);
+ },
+ async scheduled(_event:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(probeApps(env));}
 };
