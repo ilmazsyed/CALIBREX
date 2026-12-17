@@ -43,7 +43,7 @@ Cloudflare account access is not available through the connected GitHub integrat
 6. Set `CF_ACCOUNT_ID` as a Worker secret. Set `CF_API_TOKEN` as a separate Worker secret with Cloudflare **Account Analytics: Read** only. Set `GITHUB_TOKEN` as a Worker secret with read-only repository metadata and Actions read access. These optional credentials power provider visibility; CORE does not trigger product deployments.
 7. Add app records through the owner UI after verifying their public URLs.
 8. Deploy the new Worker and bind only the new CORE D1 database.
-9. Add the custom domain `core.calibrex.org` to this Worker and confirm Cloudflare Access is active before opening the URL.
+9. Add the custom domain `core.calibrex.org` to this Worker and verify the native owner login before opening the console.
 10. Verify owner login, rejected non-owner login, D1 writes, five-minute scheduled probes, audit entries and product isolation.
 
 ## Development
