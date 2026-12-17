@@ -2,7 +2,7 @@ import { dashboard } from "./ui";
 
 interface Env {
   DB?: D1Database; OWNER_EMAILS?: string; ENVIRONMENT?: string;
-  CF_ACCESS_AUD?: string; CF_ACCESS_TEAM_DOMAIN?: string; APP_REGISTRY_JSON?: string; CF_ACCOUNT_ID?: string; CF_API_TOKEN?: string;
+  CF_ACCESS_AUD?: string; CF_ACCESS_TEAM_DOMAIN?: string; APP_REGISTRY_JSON?: string; CF_ACCOUNT_ID?: string; CF_API_TOKEN?: string; GITHUB_TOKEN?: string;
 }
 interface AppRecord { slug:string; name:string; url:string; provider?:string; repository?:string; criticality?:string; }
 const providers=["Cloudflare","GitHub","Render","AI providers","Billing","Product tenant APIs"];
@@ -20,6 +20,7 @@ async function getApps(env:Env):Promise<AppRecord[]>{if(env.DB){const r=await en
 async function audit(env:Env,actor:string,action:string,type:string,id:string|null,outcome="success"){if(env.DB)await env.DB.prepare("INSERT INTO audit_events(id,actor_email,action,resource_type,resource_id,outcome,created_at) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),actor,action,type,id,outcome,iso()).run();}
 async function body(req:Request){try{return await req.json() as Record<string,unknown>}catch{return null}}
 function validText(v:unknown,max=160):v is string{return typeof v==="string"&&v.trim().length>0&&v.length<=max;}
+async function githubWorkflows(env:Env,apps:AppRecord[]){if(!env.GITHUB_TOKEN)return {connected:false,reason:"GitHub read token not configured",repositories:[]};const repos=apps.map(a=>({slug:a.slug,repo:a.repository})).filter(x=>typeof x.repo==="string"&&/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/?$/.test(x.repo!));const out=[];for(const item of repos){const parts=new URL(item.repo!).pathname.split("/").filter(Boolean);if(parts.length!==2)continue;try{const r=await fetch(`https://api.github.com/repos/${parts[0]}/${parts[1]}/actions/runs?per_page=1`,{headers:{authorization:"Bearer "+env.GITHUB_TOKEN,accept:"application/vnd.github+json","x-github-api-version":"2022-11-28"},signal:AbortSignal.timeout(10000)});if(!r.ok){out.push({slug:item.slug,status:"UNAVAILABLE",reason:"GitHub API HTTP "+r.status});continue;}const data:any=await r.json();const run=data.workflow_runs?.[0];out.push({slug:item.slug,status:run?.status||"NO RUNS",conclusion:run?.conclusion||null,branch:run?.head_branch||null,created_at:run?.created_at||null,url:run?.html_url||null});}catch{out.push({slug:item.slug,status:"ERROR",reason:"GitHub request failed"});}}return {connected:true,repositories:out};}
 async function probeApps(env:Env){if(!env.DB)return;const apps=await getApps(env);for(const app of apps){const start=Date.now();let status="down",httpStatus:number|null=null;try{const response=await fetch(app.url,{method:"GET",redirect:"manual",signal:AbortSignal.timeout(8000),headers:{"user-agent":"Calibrex-Core-Monitor/1.0"}});httpStatus=response.status;status=response.status>=200&&response.status<400?"up":"degraded";}catch{status="down";}const now=iso();await env.DB.prepare("INSERT INTO health_observations(id,app_slug,status,http_status,latency_ms,observed_at,source) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),app.slug,status,httpStatus,Date.now()-start,now,"CORE scheduled HTTPS probe").run();const last=await env.DB.prepare("SELECT status FROM health_observations WHERE app_slug=? ORDER BY observed_at DESC LIMIT 2").bind(app.slug).all<{status:string}>();const bad=last.results.length===2&&last.results.every(x=>x.status!=="up");const open=await env.DB.prepare("SELECT id FROM incidents WHERE app_slug=? AND status='open' AND summary LIKE 'CORE monitor:%' LIMIT 1").bind(app.slug).first<{id:string}>();if(bad&&!open){const severity=app.criticality==="critical"||app.criticality==="high"?"high":"medium";await env.DB.prepare("INSERT INTO incidents(id,title,severity,status,app_slug,summary,created_at) VALUES(?,?,?,'open',?,?,?)").bind(crypto.randomUUID(),`Availability alert: ${app.name}`,severity,app.slug,`CORE monitor: two consecutive non-healthy public HTTPS probes. Latest status: ${status}; HTTP: ${httpStatus??"no response"}; latency: ${Date.now()-start}ms. Investigate provider and application health.`,now).run();}if(status==="up"&&open){await env.DB.prepare("UPDATE incidents SET status='resolved',resolved_at=? WHERE id=?").bind(now,open.id).run();}}}
 async function list(env:Env,sql:string){if(!env.DB)return[];const r=await env.DB.prepare(sql).all();return r.results;}
 export default {
@@ -65,7 +66,7 @@ export default {
   if(req.method!=="GET")return json({error:"Method not allowed."},405);
   if(u.pathname==="/api/overview"){
    await audit(env,owner,"view_overview","fleet",null);
-   const [apps,health,organisations,customers,members,costs,incidents,events,cf]=await Promise.all([
+   const [apps,health,organisations,customers,members,costs,incidents,events,cf,gh]=await Promise.all([
     getApps(env),list(env,"SELECT app_slug,status,http_status,latency_ms,observed_at FROM health_observations ORDER BY observed_at DESC LIMIT 50"),
     list(env,"SELECT id,name,status,created_at FROM organisations ORDER BY created_at DESC"),
     list(env,"SELECT id,organisation_id,name,email,status,created_at FROM customers ORDER BY created_at DESC LIMIT 200"),
@@ -77,7 +78,7 @@ export default {
    ]);
    const latest=new Map<string,any>();for(const h of health as any[])if(!latest.has(h.app_slug))latest.set(h.app_slug,h);
    const mapped=apps.map(a=>({...a,health:latest.get(a.slug)||null}));
-   return json({product:"CALIBREX CORE",environment:env.ENVIRONMENT||"unset",mode:"OWNER CONTROL · AUDITED",owner,apps:mapped,organisations,customers,members,costs,incidents,recent_audit:events,integrations:providers.map(name=>({name,status:name==="Cloudflare"?(cf.connected?"CONNECTED":"NOT CONNECTED"):"NOT CONNECTED",last_sync:null})),cloudflare_workers:cf,counts:{registered_apps:apps.length,monitored_apps:latest.size,organisations:organisations.length,customers:customers.length,members:members.length,open_incidents:(incidents as any[]).filter(x=>x.status==="open").length},generated_at:iso()});
+   return json({product:"CALIBREX CORE",environment:env.ENVIRONMENT||"unset",mode:"OWNER CONTROL · AUDITED",owner,apps:mapped,organisations,customers,members,costs,incidents,recent_audit:events,integrations:providers.map(name=>({name,status:name==="Cloudflare"?(cf.connected?"CONNECTED":"NOT CONNECTED"):name==="GitHub"?(gh.connected?"CONNECTED":"NOT CONNECTED"):"NOT CONNECTED",last_sync:null})),cloudflare_workers:cf,github_workflows:gh,counts:{registered_apps:apps.length,monitored_apps:latest.size,organisations:organisations.length,customers:customers.length,members:members.length,open_incidents:(incidents as any[]).filter(x=>x.status==="open").length},generated_at:iso()});
   }
   if(u.pathname==="/api/apps")return json({apps:await getApps(env)});
   if(u.pathname==="/api/health")return json({observations:await list(env,"SELECT app_slug,status,http_status,latency_ms,observed_at,source FROM health_observations ORDER BY observed_at DESC LIMIT 500")});
@@ -86,7 +87,7 @@ export default {
   if(u.pathname==="/api/members")return json({members:await list(env,"SELECT * FROM memberships ORDER BY created_at DESC")});
   if(u.pathname==="/api/costs")return json({costs:await list(env,"SELECT * FROM cost_entries ORDER BY period_start DESC")});
   if(u.pathname==="/api/incidents")return json({incidents:await list(env,"SELECT * FROM incidents ORDER BY created_at DESC")});
-  if(u.pathname==="/api/cloudflare/workers"){const data=await cloudflareWorkers(env);await audit(env,owner,"view_cloudflare_workers","cloudflare_account",env.CF_ACCOUNT_ID||null);return json(data);}
+  if(u.pathname==="/api/github/workflows"){const apps=await getApps(env);const data=await githubWorkflows(env,apps);await audit(env,owner,"view_github_workflows","github",null);return json(data);}\n  if(u.pathname==="/api/cloudflare/workers"){const data=await cloudflareWorkers(env);await audit(env,owner,"view_cloudflare_workers","cloudflare_account",env.CF_ACCOUNT_ID||null);return json(data);}
   if(u.pathname==="/api/integrations"){const cf=await cloudflareWorkers(env);return json({integrations:providers.map(name=>({name,status:name==="Cloudflare"?(cf.connected?"CONNECTED":"NOT CONNECTED"):"NOT CONNECTED",last_sync:null})),cloudflare:cf});}
   return json({error:"Not found."},404);
  },
