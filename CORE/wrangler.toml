@@ -4,9 +4,7 @@ compatibility_date = "2026-12-17"
 workers_dev = false
 
 # Attach core.calibrex.org only after owner secrets are configured and smoke tests pass.
-# routes = [{ pattern = "core.calibrex.org", custom_domain = true }]
-
-[vars]
+# [vars]
 ENVIRONMENT = "production"
 # Owner authentication values are provisioned as encrypted Worker secrets by the gated deployment workflow.
 
@@ -19,5 +17,5 @@ migrations_dir = "migrations"
 [triggers]
 crons = ["*/5 * * * *"]
 
-# The custom domain is protected by CORE's native password + TOTP authentication.
+# Attach core.calibrex.org only after native owner password + TOTP secrets are configured and verified.
 # Do not reuse any existing product Worker, database, route or secret.
