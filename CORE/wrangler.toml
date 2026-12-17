@@ -13,5 +13,8 @@ database_name = "calibrex-core-db"
 database_id = "REPLACE_WITH_NEW_CORE_ONLY_D1_ID"
 migrations_dir = "migrations"
 
+[triggers]
+crons = ["*/5 * * * *"]
+
 # Attach the custom domain core.calibrex.org only after Cloudflare Access is configured.
 # Do not reuse any existing product Worker, database, route or secret.
