@@ -58,8 +58,8 @@ export default {
    if(req.headers.get("Origin")!==u.origin)return json({error:"Invalid request origin."},403);
    return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":"core_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"}});
   }
-  const owner=await verifiedOwner(req,env);if(!owner)return json({error:"Owner access required."},401);
   if(u.pathname==="/"||u.pathname==="/index.html")return new Response(dashboard,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store",...headers}});
+  const owner=await verifiedOwner(req,env);if(!owner)return json({error:"Owner access required."},401);
   if(!env.DB)return json({error:"CORE database is not configured. Bind a dedicated D1 database and apply migrations."},503);
   if(req.method==="POST"||req.method==="PUT"||req.method==="DELETE"){
    const origin=req.headers.get("Origin");if(origin&&origin!==u.origin)return json({error:"Cross-origin request blocked."},403);
