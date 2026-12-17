@@ -6,7 +6,7 @@ An independent owner-only control plane for the Calibrex ecosystem. CORE has its
 
 ## Implemented in this branch
 
-- Cloudflare Access JWT verification plus explicit owner email allowlist.
+- Native owner authentication: PBKDF2 password verification, TOTP authenticator MFA, signed HttpOnly/Secure/SameSite session cookies, login throttling and TOTP replay protection.
 - Responsive owner dashboard.
 - Application registry with owner-created app records.
 - Scheduled public HTTPS endpoint probes every five minutes, with status, HTTP code and latency history.
@@ -35,12 +35,12 @@ The console does not yet have live Cloudflare account analytics, Render deployme
 
 Cloudflare account access is not available through the connected GitHub integration. Deployment must be performed in the Calibrex Cloudflare account after reviewing this configuration.
 
-1. Create a NEW D1 database named `calibrex-core-db`. Never select a product database.
+1. Use the already-created dedicated D1 database named `calibrex-core-db`. Never select a product database.
 2. Replace `REPLACE_WITH_NEW_CORE_ONLY_D1_ID` in `wrangler.toml` with the newly created database ID.
-3. Install dependencies: `npm install`.
+3. Create the `core-production` GitHub environment and add the required deployment and owner-auth secrets. Install dependencies: `npm install`.
 4. Apply migrations: `npx wrangler d1 migrations apply calibrex-core-db --remote`.
-5. Configure a Cloudflare Access application for `core.calibrex.org`, restricted to owner identities. Enforce authenticator-based MFA in the Access identity-provider policy.
-6. Set Worker variables `OWNER_EMAILS`, `CF_ACCESS_AUD`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCOUNT_ID`, `ENVIRONMENT`. Set `CF_API_TOKEN` as a Worker secret (never a plain variable); it needs only Cloudflare **Account Analytics: Read** for the relevant account. Set `GITHUB_TOKEN` as a Worker secret with read-only repository metadata and Actions read access for the selected repositories. CORE queries the latest workflow run; it does not trigger deployments. This powers the Workers request/error and CPU analytics endpoint. See [Cloudflare Analytics API token setup](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/). Add the Access JWT audience and team domain exactly as issued by Cloudflare.
+5. Configure the owner credentials as encrypted GitHub environment secrets: `CORE_OWNER_EMAILS`, `CORE_OWNER_PASSWORD_HASH`, `CORE_TOTP_SECRET`, and `CORE_SESSION_SECRET`. The app uses its own password + TOTP authentication; Cloudflare Zero Trust is not required.
+6. Set `CF_ACCOUNT_ID` as a Worker secret. Set `CF_API_TOKEN` as a separate Worker secret with Cloudflare **Account Analytics: Read** only. Set `GITHUB_TOKEN` as a Worker secret with read-only repository metadata and Actions read access. These optional credentials power provider visibility; CORE does not trigger product deployments.
 7. Add app records through the owner UI after verifying their public URLs.
 8. Deploy the new Worker and bind only the new CORE D1 database.
 9. Add the custom domain `core.calibrex.org` to this Worker and confirm Cloudflare Access is active before opening the URL.
@@ -56,7 +56,7 @@ npm run dev
 
 ## Current API
 
-All routes except `/healthz` require a valid Cloudflare Access JWT and owner allowlist match.
+All routes except `/healthz` and the login/logout endpoints require a valid signed CORE session for the owner email. Login requires password plus a time-based authenticator code.
 
 - `GET /api/overview`
 - `GET /api/apps`, `POST /api/apps`
@@ -82,13 +82,14 @@ A manual GitHub Actions workflow is provided at `.github/workflows/core-deploy.y
    - `CLOUDFLARE_ACCOUNT_ID`
    - `CORE_D1_DATABASE_ID`
    - `CORE_OWNER_EMAILS`
-   - `CF_ACCESS_AUD`
-   - `CF_ACCESS_TEAM_DOMAIN`
+   - `CORE_OWNER_PASSWORD_HASH`
+   - `CORE_TOTP_SECRET`
+   - `CORE_SESSION_SECRET`
    - Optional `CF_ANALYTICS_TOKEN`
    - Optional `CORE_GITHUB_READ_TOKEN`
-5. Configure a Cloudflare Access application for `core.calibrex.org` with an owner-only policy. Use an identity provider that requires an email/password login and authenticator-based MFA. The Access JWT audience and team domain must match the values stored in GitHub secrets.
+5. Configure `CORE_OWNER_EMAILS`, `CORE_OWNER_PASSWORD_HASH`, `CORE_TOTP_SECRET`, and `CORE_SESSION_SECRET` as encrypted secrets in the `core-production` GitHub environment. Password hashes use PBKDF2-HMAC-SHA256 (310,000+ iterations); TOTP uses RFC 6238. Do not commit credentials or secrets.
 6. Review the workflow file and run **Deploy CALIBREX CORE** manually with `DEPLOY-CORE`.
 
-The workflow applies only the CORE D1 migrations, writes the supplied values as Worker secrets, deploys the separate CORE Worker and attaches the declared custom domain. It does not deploy, restart or modify any product service.
+The workflow applies only the CORE D1 migrations, writes the supplied values as encrypted Worker secrets, deploys the separate CORE Worker and attaches the declared custom domain. It does not deploy, restart or modify any product service. Cloudflare Zero Trust is not required.
 
 The deployment token is powerful enough to deploy Worker code and alter the CORE D1 schema. Keep it in the protected GitHub environment, require an environment reviewer, and rotate it after use if desired.
