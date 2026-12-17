@@ -41,7 +41,7 @@ export default {
   if(u.pathname==="/api/auth/login"&&req.method==="POST"){
    if(req.headers.get("Origin")!==u.origin)return json({error:"Invalid request origin."},403);
    if(!env.DB||!env.CORE_OWNER_PASSWORD_HASH||!env.CORE_TOTP_SECRET||!env.CORE_SESSION_SECRET||!env.OWNER_EMAILS)return json({error:"Owner authentication is not configured."},503);
-   const recent=await env.DB.prepare("SELECT COUNT(*) AS n FROM auth_attempts WHERE attempted_at>datetime('now','-15 minutes') AND success=0").first<{n:number}>();
+   const recent=await env.DB.prepare("SELECT COUNT(*) AS n FROM auth_attempts WHERE attempted_at>strftime('%Y-%m-%dT%H:%M:%fZ','now','-15 minutes') AND success=0").first<{n:number}>();
    if((recent?.n||0)>=8)return json({error:"Too many login attempts. Try again in 15 minutes."},429);
    const b=await body(req);const email=typeof b?.email==="string"?b.email.trim().toLowerCase():"";const password=typeof b?.password==="string"?b.password:"";const code=typeof b?.code==="string"?b.code:"";
    const allowed=(env.OWNER_EMAILS||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
