@@ -85,7 +85,8 @@ export default {
   if(u.pathname==="/api/members")return json({members:await list(env,"SELECT * FROM memberships ORDER BY created_at DESC")});
   if(u.pathname==="/api/costs")return json({costs:await list(env,"SELECT * FROM cost_entries ORDER BY period_start DESC")});
   if(u.pathname==="/api/incidents")return json({incidents:await list(env,"SELECT * FROM incidents ORDER BY created_at DESC")});
-  if(u.pathname==="/api/cloudflare/workers"){const data=await cloudflareWorkers(env);await audit(env,owner,"view_cloudflare_workers","cloudflare_account",env.CF_ACCOUNT_ID||null);return json(data);}\n  if(u.pathname==="/api/integrations"){const cf=await cloudflareWorkers(env);return json({integrations:providers.map(name=>({name,status:name==="Cloudflare"?(cf.connected?"CONNECTED":"NOT CONNECTED"):"NOT CONNECTED",last_sync:null})),cloudflare:cf});}
+  if(u.pathname==="/api/cloudflare/workers"){const data=await cloudflareWorkers(env);await audit(env,owner,"view_cloudflare_workers","cloudflare_account",env.CF_ACCOUNT_ID||null);return json(data);}
+  if(u.pathname==="/api/integrations"){const cf=await cloudflareWorkers(env);return json({integrations:providers.map(name=>({name,status:name==="Cloudflare"?(cf.connected?"CONNECTED":"NOT CONNECTED"):"NOT CONNECTED",last_sync:null})),cloudflare:cf});}
   return json({error:"Not found."},404);
  },
  async scheduled(_event:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(probeApps(env));}
