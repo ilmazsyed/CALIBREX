@@ -1,3 +1,5 @@
+import { dashboard } from "./ui";
+
 interface Env {
   DB?: D1Database;
   OWNER_EMAILS?: string;
@@ -44,6 +46,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+    if (url.pathname === "/" || url.pathname === "/index.html") return new Response(dashboard, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...corsHeaders } });
     if (url.pathname === "/healthz") return json({ service: "CALIBREX CORE", status: "ok", environment: env.ENVIRONMENT || "unset", timestamp: new Date().toISOString() });
     const owner = await verifiedOwner(request, env);
     if (!owner) return json({ error: "Access denied. Valid Cloudflare Access owner identity required." }, 401);
