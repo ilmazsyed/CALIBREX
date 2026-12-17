@@ -69,3 +69,26 @@ All routes except `/healthz` require a valid Cloudflare Access JWT and owner all
 - `GET /api/integrations`
 
 The current release has no deletion, suspension, deployment, secret, DNS or production configuration controls. Those require separate reviewed adapters, approval policies and rollback plans.
+
+## One-click gated deployment
+
+A manual GitHub Actions workflow is provided at `.github/workflows/core-deploy.yml`. It will only run when manually dispatched with the exact confirmation `DEPLOY-CORE`. Before using it:
+
+1. Create a NEW Cloudflare D1 database named `calibrex-core-db` and copy its database ID.
+2. Create a Cloudflare API token for deployment with only the required account permissions for Workers Scripts, D1 and the custom domain/zone route; restrict it to the Calibrex account and `calibrex.org` zone.
+3. Create a separate Cloudflare Analytics token with **Account Analytics: Read**. Do not reuse the deployment token for runtime analytics.
+4. In GitHub, create the `core-production` environment and add these environment secrets:
+   - `CLOUDFLARE_API_TOKEN`
+   - `CLOUDFLARE_ACCOUNT_ID`
+   - `CORE_D1_DATABASE_ID`
+   - `CORE_OWNER_EMAILS`
+   - `CF_ACCESS_AUD`
+   - `CF_ACCESS_TEAM_DOMAIN`
+   - Optional `CF_ANALYTICS_TOKEN`
+   - Optional `CORE_GITHUB_READ_TOKEN`
+5. Configure a Cloudflare Access application for `core.calibrex.org` with an owner-only policy. Use an identity provider that requires an email/password login and authenticator-based MFA. The Access JWT audience and team domain must match the values stored in GitHub secrets.
+6. Review the workflow file and run **Deploy CALIBREX CORE** manually with `DEPLOY-CORE`.
+
+The workflow applies only the CORE D1 migrations, writes the supplied values as Worker secrets, deploys the separate CORE Worker and attaches the declared custom domain. It does not deploy, restart or modify any product service.
+
+The deployment token is powerful enough to deploy Worker code and alter the CORE D1 schema. Keep it in the protected GitHub environment, require an environment reviewer, and rotate it after use if desired.
