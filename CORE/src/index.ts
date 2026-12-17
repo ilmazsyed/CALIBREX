@@ -9,9 +9,10 @@ interface D1Database { prepare(query:string):D1PreparedStatement; }
 interface ScheduledController { cron:string; scheduledTime:number; }
 interface ExecutionContext { waitUntil(promise:Promise<unknown>):void; passThroughOnException():void; }
 import { dashboard } from "./ui";
+import { createSession, readSession, verifyPassword, verifyTotp } from "./auth";
 
 interface Env {
-  DB?: D1Database; OWNER_EMAILS?: string; ENVIRONMENT?: string;
+  DB?: D1Database; OWNER_EMAILS?: string; ENVIRONMENT?: string; CORE_OWNER_PASSWORD_HASH?: string; CORE_TOTP_SECRET?: string; CORE_SESSION_SECRET?: string;
   CF_ACCESS_AUD?: string; CF_ACCESS_TEAM_DOMAIN?: string; APP_REGISTRY_JSON?: string; CF_ACCOUNT_ID?: string; CF_API_TOKEN?: string; GITHUB_TOKEN?: string;
 }
 interface AppRecord { slug:string; name:string; url:string; provider?:string; repository?:string; criticality?:string; deployment_status?:string; external_service_id?:string; deployment_type?:string; deployment_plan?:string; deployment_region?:string; health_check_path?:string; deployment_branch?:string; last_deploy_status?:string; last_deploy_at?:string; last_deploy_id?:string; }
@@ -21,8 +22,8 @@ const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,
 const headers={"x-content-type-options":"nosniff","referrer-policy":"no-referrer","content-security-policy":"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"};
 const iso=()=>new Date().toISOString();
 async function verifiedOwner(req:Request,env:Env):Promise<string|null>{
- const jwt=req.headers.get("Cf-Access-Jwt-Assertion"); if(!jwt||!env.CF_ACCESS_AUD||!env.CF_ACCESS_TEAM_DOMAIN)return null;
- try{const {jwtVerify,createRemoteJWKSet}=await import("jose");const issuer=`https://${env.CF_ACCESS_TEAM_DOMAIN}`;const jwks=createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`));const {payload}=await jwtVerify(jwt,jwks,{issuer,audience:env.CF_ACCESS_AUD});const email=typeof payload.email==="string"?payload.email.toLowerCase():"";return email&&(env.OWNER_EMAILS||"").split(",").map(x=>x.trim().toLowerCase()).includes(email)?email:null;}catch{return null;}
+ if(!env.CORE_SESSION_SECRET)return null;
+ return readSession(req.headers.get("Cookie"),env.CORE_SESSION_SECRET,(env.OWNER_EMAILS||"").split(",")[0]?.trim()||"");
 }
 function configuredApps(env:Env):AppRecord[]{try{const a=JSON.parse(env.APP_REGISTRY_JSON||"[]");return Array.isArray(a)?a.filter(x=>x&&/^[a-z0-9-]{2,60}$/.test(x.slug)&&typeof x.name==="string"&&safeUrl(x.url)):[];}catch{return[];}}
 function safeUrl(raw:string):boolean{try{const u=new URL(raw);return u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&!u.hostname.includes(":")&&!/^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(u.hostname)&&!/^(localhost|.*\.localhost|.*\.local|127\.|10\.|192\.168\.|169\.254\.|0\.)/i.test(u.hostname)&&!/^172\.(1[6-9]|2[0-9]|3[01])\./.test(u.hostname);}catch{return false;}}
@@ -37,6 +38,25 @@ export default {
  async fetch(req:Request,env:Env):Promise<Response>{
   const u=new URL(req.url);
   if(u.pathname==="/healthz")return json({service:"CALIBREX CORE",status:"ok",environment:env.ENVIRONMENT||"unset",timestamp:iso()});
+  if(u.pathname==="/api/auth/login"&&req.method==="POST"){
+   if(req.headers.get("Origin")!==u.origin)return json({error:"Invalid request origin."},403);
+   if(!env.DB||!env.CORE_OWNER_PASSWORD_HASH||!env.CORE_TOTP_SECRET||!env.CORE_SESSION_SECRET||!env.OWNER_EMAILS)return json({error:"Owner authentication is not configured."},503);
+   const recent=await env.DB.prepare("SELECT COUNT(*) AS n FROM auth_attempts WHERE attempted_at>datetime('now','-15 minutes') AND success=0").first<{n:number}>();
+   if((recent?.n||0)>=8)return json({error:"Too many login attempts. Try again in 15 minutes."},429);
+   const b=await body(req);const email=typeof b?.email==="string"?b.email.trim().toLowerCase():"";const password=typeof b?.password==="string"?b.password:"";const code=typeof b?.code==="string"?b.code:"";
+   const allowed=(env.OWNER_EMAILS||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
+   const emailOk=allowed.includes(email);const passOk=await verifyPassword(password,env.CORE_OWNER_PASSWORD_HASH);const step=await verifyTotp(code,env.CORE_TOTP_SECRET);
+   if(!emailOk||!passOk||step<0){await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,0)").bind(iso()).run();return json({error:"Invalid owner credentials or authenticator code."},401);}
+   const used=await env.DB.prepare("UPDATE auth_state SET last_totp_step=? WHERE id='owner' AND last_totp_step<?").bind(step,step).run();
+   if(Number((used.meta as any)?.changes||0)!==1){await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,0)").bind(iso()).run();return json({error:"Authenticator code already used. Wait for the next code."},401);}
+   await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,1)").bind(iso()).run();
+   const token=await createSession(email,env.CORE_SESSION_SECRET);
+   return new Response(JSON.stringify({ok:true,email}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":"core_session="+token+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=28800"}});
+  }
+  if(u.pathname==="/api/auth/logout"&&req.method==="POST"){
+   if(req.headers.get("Origin")!==u.origin)return json({error:"Invalid request origin."},403);
+   return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":"core_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"}});
+  }
   const owner=await verifiedOwner(req,env);if(!owner)return json({error:"Owner access required."},401);
   if(u.pathname==="/"||u.pathname==="/index.html")return new Response(dashboard,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store",...headers}});
   if(!env.DB)return json({error:"CORE database is not configured. Bind a dedicated D1 database and apply migrations."},503);
