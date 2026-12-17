@@ -9,10 +9,10 @@ interface D1Database { prepare(query:string):D1PreparedStatement; }
 interface ScheduledController { cron:string; scheduledTime:number; }
 interface ExecutionContext { waitUntil(promise:Promise<unknown>):void; passThroughOnException():void; }
 import { dashboard } from "./ui";
-import { createSession, readSession, verifyPassword } from "./auth";
+import { createSession, readSession, verifyPassword, verifyTotp } from "./auth";
 
 interface Env {
-  DB?: D1Database; OWNER_EMAILS?: string; ENVIRONMENT?: string; CORE_OWNER_PASSWORD_HASH?: string; CORE_SESSION_SECRET?: string;
+  DB?: D1Database; OWNER_EMAILS?: string; ENVIRONMENT?: string; CORE_OWNER_PASSWORD_HASH?: string; CORE_TOTP_SECRET?: string; CORE_SESSION_SECRET?: string;
   APP_REGISTRY_JSON?: string; CF_ACCOUNT_ID?: string; CF_API_TOKEN?: string; GITHUB_TOKEN?: string;
 }
 interface AppRecord { slug:string; name:string; url:string; provider?:string; repository?:string; criticality?:string; deployment_status?:string; external_service_id?:string; deployment_type?:string; deployment_plan?:string; deployment_region?:string; health_check_path?:string; deployment_branch?:string; last_deploy_status?:string; last_deploy_at?:string; last_deploy_id?:string; }
@@ -44,10 +44,16 @@ export default {
    if(!env.DB||!env.CORE_OWNER_PASSWORD_HASH||!env.OWNER_EMAILS)return json({error:"Owner authentication is not configured."},503);
    const recent=await env.DB.prepare("SELECT COUNT(*) AS n FROM auth_attempts WHERE attempted_at>strftime('%Y-%m-%dT%H:%M:%fZ','now','-15 minutes') AND success=0").first<{n:number}>();
    if((recent?.n||0)>=8)return json({error:"Too many login attempts. Try again in 15 minutes."},429);
-   const b=await body(req);const email=typeof b?.email==="string"?b.email.trim().toLowerCase():"";const password=typeof b?.password==="string"?b.password:"";
+   const b=await body(req);const email=typeof b?.email==="string"?b.email.trim().toLowerCase():"";const password=typeof b?.password==="string"?b.password:"";const totp=typeof b?.totp==="string"?b.totp:"";
    const allowed=(env.OWNER_EMAILS||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
    const emailOk=allowed.includes(email);const passOk=await verifyPassword(password,env.CORE_OWNER_PASSWORD_HASH);
    if(!emailOk||!passOk){await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,0)").bind(iso()).run();return json({error:"Invalid owner email or password."},401);}
+   if(env.CORE_TOTP_SECRET){
+    const step=await verifyTotp(totp,env.CORE_TOTP_SECRET);
+    const previous=await env.DB.prepare("SELECT last_totp_step FROM auth_state WHERE id='owner'").first<{last_totp_step:number}>();
+    if(step<0||step<=(previous?.last_totp_step||0)){await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,0)").bind(iso()).run();return json({error:"Invalid or already-used authenticator code."},401);}
+    await env.DB.prepare("UPDATE auth_state SET last_totp_step=? WHERE id='owner'").bind(step).run();
+   }
    await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,1)").bind(iso()).run();await audit(env,email,"owner_login","session",null);
    const token=await createSession(email,env.CORE_SESSION_SECRET||env.CORE_OWNER_PASSWORD_HASH!);
    return new Response(JSON.stringify({ok:true,email}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":"core_session="+token+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=28800"}});
@@ -108,7 +114,7 @@ export default {
    const gh=await githubWorkflows(env,apps);
    const latest=new Map<string,any>();for(const h of health as any[])if(!latest.has(h.app_slug))latest.set(h.app_slug,h);
    const mapped=apps.map(a=>({...a,health:latest.get(a.slug)||null}));
-   return json({product:"CALIBREX CORE",environment:env.ENVIRONMENT||"unset",mode:"OWNER CONTROL · AUDITED",owner,apps:mapped,organisations,customers,members,costs,incidents,recent_audit:events,integrations:providers.map(name=>({name,status:name==="Cloudflare"?(cf.connected?"CONNECTED":"NOT CONNECTED"):name==="GitHub"?(gh.connected?"CONNECTED":"NOT CONNECTED"):"NOT CONNECTED",last_sync:null})),cloudflare_workers:cf,github_workflows:gh,counts:{registered_apps:apps.length,monitored_apps:latest.size,organisations:organisations.length,customers:customers.length,members:members.length,open_incidents:(incidents as any[]).filter(x=>x.status==="open").length},generated_at:iso()});
+   return json({product:"CALIBREX CORE",environment:env.ENVIRONMENT||"unset",mode:"OWNER CONTROL · AUDITED",security:{mfa:env.CORE_TOTP_SECRET?"enabled":"not_configured"},owner,apps:mapped,organisations,customers,members,costs,incidents,recent_audit:events,integrations:providers.map(name=>({name,status:name==="Cloudflare"?(cf.connected?"CONNECTED":"NOT CONNECTED"):name==="GitHub"?(gh.connected?"CONNECTED":"NOT CONNECTED"):"NOT CONNECTED",last_sync:null})),cloudflare_workers:cf,github_workflows:gh,counts:{registered_apps:apps.length,monitored_apps:latest.size,organisations:organisations.length,customers:customers.length,members:members.length,open_incidents:(incidents as any[]).filter(x=>x.status==="open").length},generated_at:iso()});
   }
   if(u.pathname==="/api/apps")return json({apps:await getApps(env)});
   if(u.pathname==="/api/health")return json({observations:await list(env,"SELECT app_slug,status,http_status,latency_ms,observed_at,source FROM health_observations ORDER BY observed_at DESC LIMIT 500")});
