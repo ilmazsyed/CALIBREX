@@ -3,7 +3,8 @@ main = "src/index.ts"
 compatibility_date = "2026-12-18"
 workers_dev = false
 
-routes = [{ pattern = "core.calibrex.org", custom_domain = true }]
+# Attach core.calibrex.org only after owner secrets are configured and smoke tests pass.
+# routes = [{ pattern = "core.calibrex.org", custom_domain = true }]
 
 [vars]
 ENVIRONMENT = "production"
