@@ -1,0 +1,21 @@
+name = "calibrex-core"
+main = "src/index.ts"
+compatibility_date = "2026-12-17"
+workers_dev = true
+
+# Attach core.calibrex.org only after owner secrets are configured and smoke tests pass.
+# [vars]
+ENVIRONMENT = "production"
+# Owner authentication values are provisioned as encrypted Worker secrets by the gated deployment workflow.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "calibrex-core-db"
+database_id = "170a8872-ca81-4ef3-bfbe-1660df9fbff8"
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+# Attach core.calibrex.org only after native owner password + TOTP secrets are configured and verified.
+# Do not reuse any existing product Worker, database, route or secret.
