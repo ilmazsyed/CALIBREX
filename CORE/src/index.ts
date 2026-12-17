@@ -9,10 +9,10 @@ interface D1Database { prepare(query:string):D1PreparedStatement; }
 interface ScheduledController { cron:string; scheduledTime:number; }
 interface ExecutionContext { waitUntil(promise:Promise<unknown>):void; passThroughOnException():void; }
 import { dashboard } from "./ui";
-import { createSession, readSession, verifyPassword, verifyTotp } from "./auth";
+import { createSession, readSession, verifyPassword } from "./auth";
 
 interface Env {
-  DB?: D1Database; OWNER_EMAILS?: string; ENVIRONMENT?: string; CORE_OWNER_PASSWORD_HASH?: string; CORE_TOTP_SECRET?: string; CORE_SESSION_SECRET?: string;
+  DB?: D1Database; OWNER_EMAILS?: string; ENVIRONMENT?: string; CORE_OWNER_PASSWORD_HASH?: string; CORE_SESSION_SECRET?: string;
   APP_REGISTRY_JSON?: string; CF_ACCOUNT_ID?: string; CF_API_TOKEN?: string; GITHUB_TOKEN?: string;
 }
 interface AppRecord { slug:string; name:string; url:string; provider?:string; repository?:string; criticality?:string; deployment_status?:string; external_service_id?:string; deployment_type?:string; deployment_plan?:string; deployment_region?:string; health_check_path?:string; deployment_branch?:string; last_deploy_status?:string; last_deploy_at?:string; last_deploy_id?:string; }
@@ -41,15 +41,13 @@ export default {
   if(u.pathname==="/healthz")return json({service:"CALIBREX CORE",status:"ok",environment:env.ENVIRONMENT||"unset",timestamp:iso()});
   if(u.pathname==="/api/auth/login"&&req.method==="POST"){
    if(req.headers.get("Origin")!==u.origin)return json({error:"Invalid request origin."},403);
-   if(!env.DB||!env.CORE_OWNER_PASSWORD_HASH||!env.CORE_TOTP_SECRET||!env.CORE_SESSION_SECRET||!env.OWNER_EMAILS)return json({error:"Owner authentication is not configured."},503);
+   if(!env.DB||!env.CORE_OWNER_PASSWORD_HASH||!env.CORE_SESSION_SECRET||!env.OWNER_EMAILS)return json({error:"Owner authentication is not configured."},503);
    const recent=await env.DB.prepare("SELECT COUNT(*) AS n FROM auth_attempts WHERE attempted_at>strftime('%Y-%m-%dT%H:%M:%fZ','now','-15 minutes') AND success=0").first<{n:number}>();
    if((recent?.n||0)>=8)return json({error:"Too many login attempts. Try again in 15 minutes."},429);
-   const b=await body(req);const email=typeof b?.email==="string"?b.email.trim().toLowerCase():"";const password=typeof b?.password==="string"?b.password:"";const code=typeof b?.code==="string"?b.code:"";
+   const b=await body(req);const email=typeof b?.email==="string"?b.email.trim().toLowerCase():"";const password=typeof b?.password==="string"?b.password:"";
    const allowed=(env.OWNER_EMAILS||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
-   const emailOk=allowed.includes(email);const passOk=await verifyPassword(password,env.CORE_OWNER_PASSWORD_HASH);const step=await verifyTotp(code,env.CORE_TOTP_SECRET);
-   if(!emailOk||!passOk||step<0){await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,0)").bind(iso()).run();return json({error:"Invalid owner credentials or authenticator code."},401);}
-   const used=await env.DB.prepare("UPDATE auth_state SET last_totp_step=? WHERE id='owner' AND last_totp_step<?").bind(step,step).run();
-   if(Number((used.meta as any)?.changes||0)!==1){await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,0)").bind(iso()).run();return json({error:"Authenticator code already used. Wait for the next code."},401);}
+   const emailOk=allowed.includes(email);const passOk=await verifyPassword(password,env.CORE_OWNER_PASSWORD_HASH);
+   if(!emailOk||!passOk){await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,0)").bind(iso()).run();return json({error:"Invalid owner email or password."},401);}
    await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,1)").bind(iso()).run();await audit(env,email,"owner_login","session",null);
    const token=await createSession(email,env.CORE_SESSION_SECRET);
    return new Response(JSON.stringify({ok:true,email}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":"core_session="+token+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=28800"}});
