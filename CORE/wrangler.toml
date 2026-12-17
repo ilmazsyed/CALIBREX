@@ -12,7 +12,7 @@ ENVIRONMENT = "production"
 [[d1_databases]]
 binding = "DB"
 database_name = "calibrex-core-db"
-database_id = "REPLACE_WITH_NEW_CORE_ONLY_D1_ID"
+database_id = "170a8872-ca81-4ef3-bfbe-1660df9fbff8"
 migrations_dir = "migrations"
 
 [triggers]
