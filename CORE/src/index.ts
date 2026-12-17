@@ -13,7 +13,7 @@ import { createSession, readSession, verifyPassword, verifyTotp } from "./auth";
 
 interface Env {
   DB?: D1Database; OWNER_EMAILS?: string; ENVIRONMENT?: string; CORE_OWNER_PASSWORD_HASH?: string; CORE_TOTP_SECRET?: string; CORE_SESSION_SECRET?: string;
-  CF_ACCESS_AUD?: string; CF_ACCESS_TEAM_DOMAIN?: string; APP_REGISTRY_JSON?: string; CF_ACCOUNT_ID?: string; CF_API_TOKEN?: string; GITHUB_TOKEN?: string;
+  APP_REGISTRY_JSON?: string; CF_ACCOUNT_ID?: string; CF_API_TOKEN?: string; GITHUB_TOKEN?: string;
 }
 interface AppRecord { slug:string; name:string; url:string; provider?:string; repository?:string; criticality?:string; deployment_status?:string; external_service_id?:string; deployment_type?:string; deployment_plan?:string; deployment_region?:string; health_check_path?:string; deployment_branch?:string; last_deploy_status?:string; last_deploy_at?:string; last_deploy_id?:string; }
 const providers=["Cloudflare","GitHub","Render","AI providers","Billing","Product tenant APIs"];
@@ -49,7 +49,7 @@ export default {
    if(!emailOk||!passOk||step<0){await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,0)").bind(iso()).run();return json({error:"Invalid owner credentials or authenticator code."},401);}
    const used=await env.DB.prepare("UPDATE auth_state SET last_totp_step=? WHERE id='owner' AND last_totp_step<?").bind(step,step).run();
    if(Number((used.meta as any)?.changes||0)!==1){await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,0)").bind(iso()).run();return json({error:"Authenticator code already used. Wait for the next code."},401);}
-   await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,1)").bind(iso()).run();
+   await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,1)").bind(iso()).run();await audit(env,email,"owner_login","session",null);
    const token=await createSession(email,env.CORE_SESSION_SECRET);
    return new Response(JSON.stringify({ok:true,email}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":"core_session="+token+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=28800"}});
   }
