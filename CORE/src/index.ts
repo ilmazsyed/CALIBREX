@@ -71,7 +71,7 @@ export default {
     list(env,"SELECT id,organisation_id,app_slug,customer_id,email,role,status,created_at FROM memberships ORDER BY created_at DESC LIMIT 300"),
     list(env,"SELECT id,provider,category,app_slug,organisation_id,amount,currency,period_start,period_end,source,is_estimate FROM cost_entries ORDER BY period_start DESC LIMIT 200"),
     list(env,"SELECT id,title,severity,status,app_slug,summary,created_at,resolved_at FROM incidents ORDER BY created_at DESC LIMIT 100"),
-    list(env,"SELECT id,action,resource_type,resource_id,outcome,created_at FROM audit_events ORDER BY created_at DESC LIMIT 15")
+    list(env,"SELECT id,actor_email,action,resource_type,resource_id,outcome,created_at FROM audit_events ORDER BY created_at DESC LIMIT 15")
    ]);
    const latest=new Map<string,any>();for(const h of health as any[])if(!latest.has(h.app_slug))latest.set(h.app_slug,h);
    const mapped=apps.map(a=>({...a,health:latest.get(a.slug)||null}));
