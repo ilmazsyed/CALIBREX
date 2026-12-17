@@ -10,7 +10,6 @@ interface ScheduledController { cron:string; scheduledTime:number; }
 interface ExecutionContext { waitUntil(promise:Promise<unknown>):void; passThroughOnException():void; }
 import { dashboard } from "./ui";
 import { createSession, readSession, verifyPassword, verifyTotp } from "./auth";
-import { createSession, readSession, verifyPassword, verifyTotp } from "./auth";
 
 interface Env {
   DB?: D1Database; OWNER_EMAILS?: string; ENVIRONMENT?: string; CORE_OWNER_PASSWORD_HASH?: string; CORE_TOTP_SECRET?: string; CORE_SESSION_SECRET?: string;
@@ -23,9 +22,9 @@ const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,
 const headers={"x-content-type-options":"nosniff","referrer-policy":"no-referrer","content-security-policy":"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"};
 const iso=()=>new Date().toISOString();
 async function verifiedOwner(req:Request,env:Env):Promise<string|null>{
- if(!env.SESSION_SECRET||!env.OWNER_EMAILS)return null;
+ if(!env.CORE_SESSION_SECRET||!env.OWNER_EMAILS)return null;
  const allowed=(env.OWNER_EMAILS||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean)[0]||"";
- return readSession(req.headers.get("Cookie"),env.SESSION_SECRET,allowed);
+ return readSession(req.headers.get("Cookie"),env.CORE_SESSION_SECRET,allowed);
 }
 function configuredApps(env:Env):AppRecord[]{try{const a=JSON.parse(env.APP_REGISTRY_JSON||"[]");return Array.isArray(a)?a.filter(x=>x&&/^[a-z0-9-]{2,60}$/.test(x.slug)&&typeof x.name==="string"&&safeUrl(x.url)):[];}catch{return[];}}
 function safeUrl(raw:string):boolean{try{const u=new URL(raw);return u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&!u.hostname.includes(":")&&!/^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(u.hostname)&&!/^(localhost|.*\.localhost|.*\.local|127\.|10\.|192\.168\.|169\.254\.|0\.)/i.test(u.hostname)&&!/^172\.(1[6-9]|2[0-9]|3[01])\./.test(u.hostname);}catch{return false;}}
@@ -58,28 +57,6 @@ export default {
   if(u.pathname==="/api/auth/logout"&&req.method==="POST"){
    if(req.headers.get("Origin")!==u.origin)return json({error:"Invalid request origin."},403);
    return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":"core_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"}});
-  }
-  if(u.pathname==="/api/auth/login"&&req.method==="POST"){
-   const origin=req.headers.get("Origin");if(!origin||origin!==u.origin)return json({error:"Same-origin login required."},403);
-   if(!env.DB||!env.OWNER_EMAILS||!env.OWNER_PASSWORD_HASH||!env.OWNER_TOTP_SECRET||!env.SESSION_SECRET)return json({error:"Owner authentication is not configured."},503);
-   const b=await body(req);if(!b||!validText(b.email,254)||!validText(b.password,256)||!validText(b.code,6))return json({error:"Email, password and six-digit authenticator code are required."},400);
-   const email=String(b.email).trim().toLowerCase(),allowed=(env.OWNER_EMAILS||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
-   const recent=await env.DB.prepare("SELECT COUNT(*) AS n FROM auth_attempts WHERE attempted_at > datetime('now','-15 minutes')").first<{n:number}>();
-   if(Number(recent?.n||0)>=10)return json({error:"Too many sign-in attempts. Try again in 15 minutes."},429);
-   const passwordOk=email===allowed[0]&&await verifyPassword(String(b.password),env.OWNER_PASSWORD_HASH);
-   const step=passwordOk?await verifyTotp(String(b.code),env.OWNER_TOTP_SECRET):-1;
-   const previous=await env.DB.prepare("SELECT last_totp_step FROM auth_state WHERE id='owner'").first<{last_totp_step:number}>();
-   const success=passwordOk&&step>Number(previous?.last_totp_step||0);
-   await env.DB.prepare("INSERT INTO auth_attempts(attempted_at,success) VALUES(?,?)").bind(iso(),success?1:0).run();
-   if(!success)return json({error:"Invalid owner credentials or authenticator code."},401);
-   await env.DB.prepare("UPDATE auth_state SET last_totp_step=? WHERE id='owner'").bind(step).run();
-   const token=await createSession(email,env.SESSION_SECRET);
-   await audit(env,email,"owner_login","session",null);
-   return new Response(JSON.stringify({ok:true,email}),{status:200,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","set-cookie":"core_session="+token+"; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800"}});
-  }
-  if(u.pathname==="/api/auth/logout"&&req.method==="POST"){
-   const origin=req.headers.get("Origin");if(!origin||origin!==u.origin)return json({error:"Same-origin logout required."},403);
-   return new Response(JSON.stringify({ok:true}),{status:200,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","set-cookie":"core_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0"}});
   }
   const owner=await verifiedOwner(req,env);if(!owner)return json({error:"Owner access required."},401);
   if(u.pathname==="/"||u.pathname==="/index.html")return new Response(dashboard,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store",...headers}});
