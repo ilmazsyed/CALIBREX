@@ -36,8 +36,8 @@ export default {
    const b=await body(req);if(!b)return json({error:"Invalid JSON body."},400);
    try{
     if(u.pathname==="/api/apps"){
-     if(!validText(b.slug,60)||!/^[a-z0-9-]+$/.test(b.slug)||!validText(b.name)||!validText(b.url,500)||!safeUrl(b.url))return json({error:"Provide a slug, name and public HTTPS URL."},400);
-     await env.DB.prepare("INSERT INTO app_registry(slug,name,url,provider,repository,criticality,enabled,created_at) VALUES(?,?,?,?,?,?,1,?)").bind(b.slug,b.name,b.url,validText(b.provider)?b.provider:null,validText(b.repository,500)?b.repository:null,["low","medium","high","critical"].includes(String(b.criticality))?b.criticality:"medium",iso()).run();
+     if(!validText(b.slug,60)||!/^[a-z0-9-]+$/.test(b.slug)||!validText(b.name)||!validText(b.url,500)||!safeUrl(b.url)||(b.health_check_path!==undefined&&(!validText(b.health_check_path,200)||!b.health_check_path.startsWith("/")||b.health_check_path.startsWith("//"))))return json({error:"Provide a slug, name, public HTTPS URL and optional relative health path."},400);
+     await env.DB.prepare("INSERT INTO app_registry(slug,name,url,provider,repository,criticality,enabled,created_at,health_check_path) VALUES(?,?,?,?,?,?,1,?,?)").bind(b.slug,b.name,b.url,validText(b.provider)?b.provider:null,validText(b.repository,500)?b.repository:null,["low","medium","high","critical"].includes(String(b.criticality))?b.criticality:"medium",iso(),validText(b.health_check_path,200)?b.health_check_path:null).run();
      await audit(env,owner,"register_app","app",String(b.slug));return json({ok:true,slug:b.slug},201);
     }
     if(u.pathname==="/api/organisations"){
