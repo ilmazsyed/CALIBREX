@@ -65,7 +65,7 @@ export default {
   if(req.method!=="GET")return json({error:"Method not allowed."},405);
   if(u.pathname==="/api/overview"){
    await audit(env,owner,"view_overview","fleet",null);
-   const [apps,health,organisations,customers,members,costs,incidents,events]=await Promise.all([
+   const [apps,health,organisations,customers,members,costs,incidents,events,cf]=await Promise.all([
     getApps(env),list(env,"SELECT app_slug,status,http_status,latency_ms,observed_at FROM health_observations ORDER BY observed_at DESC LIMIT 50"),
     list(env,"SELECT id,name,status,created_at FROM organisations ORDER BY created_at DESC"),
     list(env,"SELECT id,organisation_id,name,email,status,created_at FROM customers ORDER BY created_at DESC LIMIT 200"),
@@ -76,7 +76,7 @@ export default {
    ]);
    const latest=new Map<string,any>();for(const h of health as any[])if(!latest.has(h.app_slug))latest.set(h.app_slug,h);
    const mapped=apps.map(a=>({...a,health:latest.get(a.slug)||null}));
-   return json({product:"CALIBREX CORE",environment:env.ENVIRONMENT||"unset",mode:"OWNER CONTROL · AUDITED",owner,apps:mapped,organisations,customers,members,costs,incidents,recent_audit:events,integrations:providers.map(name=>({name,status:"NOT CONNECTED",last_sync:null})),counts:{registered_apps:apps.length,monitored_apps:latest.size,organisations:organisations.length,customers:customers.length,members:members.length,open_incidents:(incidents as any[]).filter(x=>x.status==="open").length},generated_at:iso()});
+   return json({product:"CALIBREX CORE",environment:env.ENVIRONMENT||"unset",mode:"OWNER CONTROL · AUDITED",owner,apps:mapped,organisations,customers,members,costs,incidents,recent_audit:events,integrations:providers.map(name=>({name,status:name==="Cloudflare"?(cf.connected?"CONNECTED":"NOT CONNECTED"):"NOT CONNECTED",last_sync:null})),cloudflare_workers:cf,counts:{registered_apps:apps.length,monitored_apps:latest.size,organisations:organisations.length,customers:customers.length,members:members.length,open_incidents:(incidents as any[]).filter(x=>x.status==="open").length},generated_at:iso()});
   }
   if(u.pathname==="/api/apps")return json({apps:await getApps(env)});
   if(u.pathname==="/api/health")return json({observations:await list(env,"SELECT app_slug,status,http_status,latency_ms,observed_at,source FROM health_observations ORDER BY observed_at DESC LIMIT 500")});
