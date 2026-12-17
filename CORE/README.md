@@ -2,40 +2,70 @@
 
 **Central Operations, Reliability & Enterprise Console**
 
-A standalone owner-only control plane for the Calibrex ecosystem. This project lives in its own directory and deploys independently from every existing product. It has no imports, runtime dependencies, database connections or deployment hooks into product applications.
+An independent owner-only control plane for the Calibrex ecosystem. CORE has its own Worker, UI, D1 database and deployment. It must never become a dependency of existing product apps.
+
+## Implemented in this branch
+
+- Cloudflare Access JWT verification plus explicit owner email allowlist.
+- Responsive owner dashboard.
+- Application registry with owner-created app records.
+- Scheduled public HTTPS endpoint probes every five minutes, with status, HTTP code and latency history.
+- Organisation, customer and app membership registries.
+- Manual cost ledger that distinguishes estimate entries from invoice-backed actuals.
+- Incident creation and listing.
+- Owner audit events for privileged reads and writes.
+- Read APIs for all registries.
+- GitHub Actions TypeScript validation.
+
+## Important integration status
+
+The console does not yet have live Cloudflare account analytics, Render deployment data, GitHub build/deploy status, AI-provider usage/billing, subscription billing, or product-native tenant synchronization. These are explicitly shown as NOT CONNECTED. Uptime probes check only the public HTTPS endpoint; they do not validate authenticated workflows, databases, background jobs or application correctness.
 
 ## Safety contract
-- Read-only monitoring first. No product code or configuration is changed.
-- Cloudflare Access identity is required at the Worker edge; application authorization also checks an explicit owner allowlist.
-- Integrations are disconnected until explicitly configured with least-privilege credentials.
-- No fabricated telemetry. Unconnected sources are labelled as such.
-- CORE remains non-critical: if it is down, product applications continue normally.
 
-## Local development
+1. Separate repository directory and separate Cloudflare Worker deployment.
+2. No changes to existing product repositories, databases, secrets, DNS routes, workers or customer environments.
+3. Read-only against existing applications. The only writes in this release are to CORE's own D1 registry, cost ledger, incident log and audit tables.
+4. CORE outage must not affect product availability.
+5. No fabricated metrics. Unknown integrations stay disconnected.
+6. App URLs must be authorised public HTTPS endpoints. IP literals, local hostnames and redirects are not followed by the probe.
+7. Do not place credentials in Git or browser code.
+
+## Deploy prerequisites
+
+Cloudflare account access is not available through the connected GitHub integration. Deployment must be performed in the Calibrex Cloudflare account after reviewing this configuration.
+
+1. Create a NEW D1 database named `calibrex-core-db`. Never select a product database.
+2. Replace `REPLACE_WITH_NEW_CORE_ONLY_D1_ID` in `wrangler.toml` with the newly created database ID.
+3. Install dependencies: `npm install`.
+4. Apply migrations: `npx wrangler d1 migrations apply calibrex-core-db --remote`.
+5. Configure a Cloudflare Access application for `core.calibrex.org`, restricted to owner identities. Enforce authenticator-based MFA in the Access identity-provider policy.
+6. Set Worker variables `OWNER_EMAILS`, `CF_ACCESS_AUD`, `CF_ACCESS_TEAM_DOMAIN`, `ENVIRONMENT`. Add the Access JWT audience and team domain exactly as issued by Cloudflare.
+7. Add app records through the owner UI after verifying their public URLs.
+8. Deploy the new Worker and bind only the new CORE D1 database.
+9. Add the custom domain `core.calibrex.org` to this Worker and confirm Cloudflare Access is active before opening the URL.
+10. Verify owner login, rejected non-owner login, D1 writes, five-minute scheduled probes, audit entries and product isolation.
+
+## Development
+
 ```sh
 npm install
+npm run typecheck
 npm run dev
 ```
 
-## Deployment
-Create a dedicated Cloudflare Worker and D1 database for CORE only. Configure the Worker custom domain as `core.calibrex.org` after reviewing the deployment and DNS settings. Never reuse product databases, secrets or Worker bindings.
+## Current API
 
-Required Worker variables:
-- `OWNER_EMAILS`: comma-separated owner email allowlist.
-- `ENVIRONMENT`: environment label.
+All routes except `/healthz` require a valid Cloudflare Access JWT and owner allowlist match.
 
-Required Cloudflare Access configuration:
-- Protect the CORE hostname with an Access application.
-- Allow only owner identities.
-- Configure the Access JWT audience as `CF_ACCESS_AUD`.
-- Set `CF_ACCESS_TEAM_DOMAIN` to the Access team domain.
-- Configure `CORE_SESSION_SECRET` as a secret for signing the app session cookie.
+- `GET /api/overview`
+- `GET /api/apps`, `POST /api/apps`
+- `GET /api/health`
+- `GET /api/organisations`, `POST /api/organisations`
+- `GET /api/customers`, `POST /api/customers`
+- `GET /api/members`, `POST /api/members`
+- `GET /api/costs`, `POST /api/costs`
+- `GET /api/incidents`, `POST /api/incidents`
+- `GET /api/integrations`
 
-Optional:
-- `APP_REGISTRY_JSON`: JSON array of registered apps. Entries require slug, name, url; provider/repository may be included.
-- D1 binding named `DB` for persistent audit/registry data (schema in migrations).
-
-Cloudflare Access is the primary MFA boundary. Require an authenticator-based MFA method in the Access identity provider policy. The app additionally requires an owner allowlist. Do not expose the Worker publicly without Access.
-
-## Current release
-Foundation scaffold: protected owner shell, app registry, health-check endpoint, integration status, security/audit overview. Provider-specific telemetry is deliberately shown as not connected until configured. This is not yet a production monitoring service until real connectors, D1 migrations, tests and deployment verification are completed.
+The current release has no deletion, suspension, deployment, secret, DNS or production configuration controls. Those require separate reviewed adapters, approval policies and rollback plans.
