@@ -7,7 +7,7 @@ routes = [{ pattern = "core.calibrex.org", custom_domain = true }]
 
 [vars]
 ENVIRONMENT = "production"
-# Set OWNER_EMAILS and Access settings in the Worker dashboard; secrets never go in this file.
+# Owner authentication values are provisioned as encrypted Worker secrets by the gated deployment workflow.
 
 [[d1_databases]]
 binding = "DB"
@@ -18,5 +18,5 @@ migrations_dir = "migrations"
 [triggers]
 crons = ["*/5 * * * *"]
 
-# Attach the custom domain core.calibrex.org only after Cloudflare Access is configured.
+# The custom domain is protected by CORE's native password + TOTP authentication.
 # Do not reuse any existing product Worker, database, route or secret.
