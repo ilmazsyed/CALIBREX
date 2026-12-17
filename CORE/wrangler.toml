@@ -3,6 +3,8 @@ main = "src/index.ts"
 compatibility_date = "2026-12-18"
 workers_dev = false
 
+routes = [{ pattern = "core.calibrex.org", custom_domain = true }]
+
 [vars]
 ENVIRONMENT = "production"
 # Set OWNER_EMAILS and Access settings in the Worker dashboard; secrets never go in this file.
