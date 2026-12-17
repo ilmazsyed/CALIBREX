@@ -2,10 +2,11 @@ import { dashboard } from "./ui";
 
 interface Env {
   DB?: D1Database; OWNER_EMAILS?: string; ENVIRONMENT?: string;
-  CF_ACCESS_AUD?: string; CF_ACCESS_TEAM_DOMAIN?: string; APP_REGISTRY_JSON?: string;
+  CF_ACCESS_AUD?: string; CF_ACCESS_TEAM_DOMAIN?: string; APP_REGISTRY_JSON?: string; CF_ACCOUNT_ID?: string; CF_API_TOKEN?: string;
 }
 interface AppRecord { slug:string; name:string; url:string; provider?:string; repository?:string; criticality?:string; }
 const providers=["Cloudflare","GitHub","Render","AI providers","Billing","Product tenant APIs"];
+async function cloudflareWorkers(env:Env){if(!env.CF_ACCOUNT_ID||!env.CF_API_TOKEN)return {connected:false,reason:"Cloudflare analytics credentials not configured",workers:[]};const end=new Date(),start=new Date(end.getTime()-24*60*60*1000);const query="query CoreWorkers($accountTag: string!, $start: Time!, $end: Time!) { viewer { accounts(filter: { accountTag: $accountTag }) { workersInvocationsAdaptive(limit: 100, filter: { datetime_geq: $start, datetime_leq: $end }) { dimensions { scriptName } sum { requests errors subrequests } quantiles { cpuTimeP50 cpuTimeP99 } } } } }";try{const res=await fetch("https://api.cloudflare.com/client/v4/graphql",{method:"POST",headers:{"authorization":"Bearer "+env.CF_API_TOKEN,"content-type":"application/json"},body:JSON.stringify({query,variables:{accountTag:env.CF_ACCOUNT_ID,start:start.toISOString(),end:end.toISOString()}}),signal:AbortSignal.timeout(12000)});if(!res.ok)return {connected:false,reason:"Cloudflare API returned HTTP "+res.status,workers:[]};const payload:any=await res.json();if(payload.errors?.length)return {connected:false,reason:"Cloudflare analytics query unavailable for this account or token scope",workers:[]};const rows=payload.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive||[];return {connected:true,period:"24h",workers:rows.map((x:any)=>({script:x.dimensions?.scriptName,requests:x.sum?.requests??0,errors:x.sum?.errors??0,subrequests:x.sum?.subrequests??0,cpu_p50:x.quantiles?.cpuTimeP50??null,cpu_p99:x.quantiles?.cpuTimeP99??null}))};}catch{return {connected:false,reason:"Cloudflare analytics request failed or timed out",workers:[]};}}
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
 const headers={"x-content-type-options":"nosniff","referrer-policy":"no-referrer","content-security-policy":"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"};
 const iso=()=>new Date().toISOString();
@@ -84,7 +85,7 @@ export default {
   if(u.pathname==="/api/members")return json({members:await list(env,"SELECT * FROM memberships ORDER BY created_at DESC")});
   if(u.pathname==="/api/costs")return json({costs:await list(env,"SELECT * FROM cost_entries ORDER BY period_start DESC")});
   if(u.pathname==="/api/incidents")return json({incidents:await list(env,"SELECT * FROM incidents ORDER BY created_at DESC")});
-  if(u.pathname==="/api/integrations")return json({integrations:providers.map(name=>({name,status:"NOT CONNECTED",last_sync:null}))});
+  if(u.pathname==="/api/cloudflare/workers"){const data=await cloudflareWorkers(env);await audit(env,owner,"view_cloudflare_workers","cloudflare_account",env.CF_ACCOUNT_ID||null);return json(data);}\n  if(u.pathname==="/api/integrations"){const cf=await cloudflareWorkers(env);return json({integrations:providers.map(name=>({name,status:name==="Cloudflare"?(cf.connected?"CONNECTED":"NOT CONNECTED"):"NOT CONNECTED",last_sync:null})),cloudflare:cf});}
   return json({error:"Not found."},404);
  },
  async scheduled(_event:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(probeApps(env));}
