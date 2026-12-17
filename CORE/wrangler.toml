@@ -1,0 +1,17 @@
+name = "calibrex-core"
+main = "src/index.ts"
+compatibility_date = "2026-12-18"
+workers_dev = false
+
+[vars]
+ENVIRONMENT = "production"
+# Set OWNER_EMAILS and Access settings in the Worker dashboard; secrets never go in this file.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "calibrex-core-db"
+database_id = "REPLACE_WITH_NEW_CORE_ONLY_D1_ID"
+migrations_dir = "migrations"
+
+# Attach the custom domain core.calibrex.org only after Cloudflare Access is configured.
+# Do not reuse any existing product Worker, database, route or secret.
