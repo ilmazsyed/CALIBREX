@@ -66,7 +66,7 @@ export default {
   if(req.method!=="GET")return json({error:"Method not allowed."},405);
   if(u.pathname==="/api/overview"){
    await audit(env,owner,"view_overview","fleet",null);
-   const [apps,health,organisations,customers,members,costs,incidents,events,cf,gh]=await Promise.all([
+   const [apps,health,organisations,customers,members,costs,incidents,events,cf]=await Promise.all([
     getApps(env),list(env,"SELECT app_slug,status,http_status,latency_ms,observed_at FROM health_observations ORDER BY observed_at DESC LIMIT 50"),
     list(env,"SELECT id,name,status,created_at FROM organisations ORDER BY created_at DESC"),
     list(env,"SELECT id,organisation_id,name,email,status,created_at FROM customers ORDER BY created_at DESC LIMIT 200"),
@@ -76,6 +76,7 @@ export default {
     list(env,"SELECT id,actor_email,action,resource_type,resource_id,outcome,created_at FROM audit_events ORDER BY created_at DESC LIMIT 15"),
     cloudflareWorkers(env)
    ]);
+   const gh=await githubWorkflows(env,apps);
    const latest=new Map<string,any>();for(const h of health as any[])if(!latest.has(h.app_slug))latest.set(h.app_slug,h);
    const mapped=apps.map(a=>({...a,health:latest.get(a.slug)||null}));
    return json({product:"CALIBREX CORE",environment:env.ENVIRONMENT||"unset",mode:"OWNER CONTROL · AUDITED",owner,apps:mapped,organisations,customers,members,costs,incidents,recent_audit:events,integrations:providers.map(name=>({name,status:name==="Cloudflare"?(cf.connected?"CONNECTED":"NOT CONNECTED"):name==="GitHub"?(gh.connected?"CONNECTED":"NOT CONNECTED"):"NOT CONNECTED",last_sync:null})),cloudflare_workers:cf,github_workflows:gh,counts:{registered_apps:apps.length,monitored_apps:latest.size,organisations:organisations.length,customers:customers.length,members:members.length,open_incidents:(incidents as any[]).filter(x=>x.status==="open").length},generated_at:iso()});
@@ -87,8 +88,9 @@ export default {
   if(u.pathname==="/api/members")return json({members:await list(env,"SELECT * FROM memberships ORDER BY created_at DESC")});
   if(u.pathname==="/api/costs")return json({costs:await list(env,"SELECT * FROM cost_entries ORDER BY period_start DESC")});
   if(u.pathname==="/api/incidents")return json({incidents:await list(env,"SELECT * FROM incidents ORDER BY created_at DESC")});
-  if(u.pathname==="/api/github/workflows"){const apps=await getApps(env);const data=await githubWorkflows(env,apps);await audit(env,owner,"view_github_workflows","github",null);return json(data);}\n  if(u.pathname==="/api/cloudflare/workers"){const data=await cloudflareWorkers(env);await audit(env,owner,"view_cloudflare_workers","cloudflare_account",env.CF_ACCOUNT_ID||null);return json(data);}
-  if(u.pathname==="/api/integrations"){const cf=await cloudflareWorkers(env);return json({integrations:providers.map(name=>({name,status:name==="Cloudflare"?(cf.connected?"CONNECTED":"NOT CONNECTED"):"NOT CONNECTED",last_sync:null})),cloudflare:cf});}
+  if(u.pathname==="/api/github/workflows"){const apps=await getApps(env);const data=await githubWorkflows(env,apps);await audit(env,owner,"view_github_workflows","github",null);return json(data);}
+  if(u.pathname==="/api/cloudflare/workers"){const data=await cloudflareWorkers(env);await audit(env,owner,"view_cloudflare_workers","cloudflare_account",env.CF_ACCOUNT_ID||null);return json(data);}
+  if(u.pathname==="/api/integrations"){const [cf,gh]=await Promise.all([cloudflareWorkers(env),githubWorkflows(env,await getApps(env))]);return json({integrations:providers.map(name=>({name,status:name==="Cloudflare"?(cf.connected?"CONNECTED":"NOT CONNECTED"):name==="GitHub"?(gh.connected?"CONNECTED":"NOT CONNECTED"):"NOT CONNECTED",last_sync:null})),cloudflare:cf,github:gh});}
   return json({error:"Not found."},404);
  },
  async scheduled(_event:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(probeApps(env));}
