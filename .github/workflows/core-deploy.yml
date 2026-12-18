@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: feat/core-fleet-production-readiness
+          ref: feat/core-plaintext-owner-secret
       - uses: actions/setup-node@v4
         with:
           node-version: 22
